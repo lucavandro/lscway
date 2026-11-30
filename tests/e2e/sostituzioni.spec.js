@@ -147,6 +147,23 @@ test.describe('Sostituzioni Docenti', () => {
     await expect(cards.nth(2)).toContainText('1A');
   });
 
+  test('resumes incomplete push removal after reopening the app', async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem('userEmail', 'rossi@lscortese.com');
+      localStorage.setItem('lscway_push_endpoint', 'https://example.invalid/device');
+      localStorage.setItem('lscway_push_subscribed', 'removing');
+      Object.defineProperty(navigator.serviceWorker, 'ready', {
+        value: Promise.resolve({ pushManager: { getSubscription: async () => null } }),
+      });
+    });
+    await page.goto('/app/way/tmp/sostituzioni');
+    const card = page.locator('.push-card');
+    await card.locator('.push-collapse-trigger').click();
+    await card.getByRole('button', { name: 'Riprova la disattivazione' }).click();
+    await expect(card).toContainText('Notifiche Web Push disattivate per questo dispositivo.');
+    await expect(card.locator('.btn-push-subscribe')).toBeVisible();
+  });
+
   test('displays Web Push notification section with status badges and iOS help toggle', async ({ page }) => {
     await page.addInitScript(() => {
       window.localStorage.setItem('userEmail', 'rossi@lscortese.com');

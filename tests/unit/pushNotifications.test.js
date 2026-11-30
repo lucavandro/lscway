@@ -421,6 +421,34 @@ describe('Web Push Notifications Module', () => {
       expect(get(notificationsEnabled)).toBe(false);
     });
 
+    it.each([[false, false], [true, false], [false, true]])(
+      'allows retry after partial removal (server=%s, browser=%s)', async (serverOk, browserOk) => {
+        mockPushManager.getSubscription.mockResolvedValue(mockSubscription);
+        mockSubscription.unsubscribe.mockResolvedValue(browserOk);
+        const fetch = vi.fn().mockResolvedValue({ ok: serverOk, status: serverOk ? 204 : 503 });
+        await expect(unsubscribeFromPush(fetch)).rejects.toThrow('Disattivazione incompleta');
+        expect(mockSubscription.unsubscribe).toHaveBeenCalled();
+        expect(get(pushSubscriptionStore).success).toBeNull();
+        expect(getStoredPushEndpoint()).toBe(mockSubscription.endpoint);
+        if (browserOk) mockPushManager.getSubscription.mockResolvedValue(null);
+        await checkPushStatus(fetch);
+        expect(get(pushSubscriptionStore).removalPending).toBe(true);
+        fetch.mockResolvedValue({ ok: true, status: 204 });
+        mockSubscription.unsubscribe.mockResolvedValue(true);
+        await expect(unsubscribeFromPush(fetch)).resolves.toBe(true);
+        expect(getStoredPushEndpoint()).toBeNull();
+        expect(get(pushSubscriptionStore).removalPending).toBe(false);
+      }
+    );
+
+    it('keeps removal pending when an HTTP 200 contains HTML', async () => {
+      localStorage.setItem('lscway_push_endpoint', mockSubscription.endpoint);
+      const fetch = async () => new Response('<html></html>', { status: 200 });
+      await expect(unsubscribeFromPush(fetch)).rejects.toThrow('rimozione su OrarioLSC');
+      expect(get(pushSubscriptionStore).success).toBeNull();
+      expect(getStoredPushEndpoint()).toBe(mockSubscription.endpoint);
+    });
+
     it('handles deactivation when browser subscription is already gone', async () => {
       mockPushManager.getSubscription.mockResolvedValue(null);
       localStorage.setItem('lscway_push_endpoint', 'https://fcm.googleapis.com/fcm/stored');

@@ -269,7 +269,7 @@
 
       <!-- Azioni Pulsanti -->
       <div class="push-actions-row">
-        {#if !subscribed}
+        {#if !subscribed && !$pushSubscriptionStore.removalPending}
           <button
             type="button"
             class="btn-push btn-push-subscribe"
@@ -306,7 +306,7 @@
                 <path d="M6.26 6.26A5.86 5.86 0 0 0 6 8c0 7-3 9-3 9h14"></path>
                 <line x1="1" y1="1" x2="23" y2="23"></line>
               </svg>
-              <span>Disattiva notifiche su questo dispositivo</span>
+              <span>{$pushSubscriptionStore.removalPending ? "Riprova la disattivazione" : "Disattiva notifiche su questo dispositivo"}</span>
             {/if}
           </button>
         {/if}

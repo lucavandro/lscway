@@ -173,8 +173,8 @@ export async function pushApiRequest(endpoint, options = {}, customFetch) {
 
   try {
     return await response.json();
-  } catch (e) {
-    return { success: true };
+  } catch {
+    throw new Error('Risposta non valida dal server delle notifiche.');
   }
 }
 
@@ -258,11 +258,11 @@ export const pushSubscriptionStore = writable({
 /**
  * Memorizza localmente l'endpoint attivo dell'utente.
  */
-function setStoredPushEndpoint(endpoint) {
+function setStoredPushEndpoint(endpoint, status = 'true') {
   if (typeof localStorage !== 'undefined') {
     if (endpoint) {
       localStorage.setItem(STORAGE_KEY_ENDPOINT, endpoint);
-      localStorage.setItem(STORAGE_KEY_SUBSCRIBED, 'true');
+      localStorage.setItem(STORAGE_KEY_SUBSCRIBED, status);
     } else {
       localStorage.removeItem(STORAGE_KEY_ENDPOINT);
       localStorage.removeItem(STORAGE_KEY_SUBSCRIBED);
@@ -292,6 +292,7 @@ export async function checkPushStatus(customFetch) {
   pushSubscriptionStore.update((state) => ({
     ...state,
     supported,
+    removalPending: typeof localStorage !== 'undefined' && localStorage.getItem(STORAGE_KEY_SUBSCRIBED) === 'removing',
     isIos,
     isStandalone,
     permission: currentPermission,
@@ -331,7 +332,7 @@ export async function checkPushStatus(customFetch) {
     pushSubscriptionStore.update((state) => ({
       ...state,
       permission: typeof Notification !== 'undefined' ? Notification.permission : currentPermission,
-      subscribed: isSubscribed,
+      subscribed: isSubscribed && !state.removalPending,
       endpoint: browserSub ? browserSub.endpoint : getStoredPushEndpoint(),
       serverConfigured: Boolean(serverConfig?.configured),
       publicKey: serverConfig?.publicKey || state.publicKey,
@@ -482,42 +483,45 @@ export async function unsubscribeFromPush(customFetch) {
 
   try {
     let endpoint = getStoredPushEndpoint();
-    let subscription = null;
-
-    if (isPushSupported() && 'serviceWorker' in navigator) {
-      try {
+    let subscription;
+    const failures = [];
+    pushSubscriptionStore.update((s) => ({ ...s, removalPending: true }));
+    try {
+      if (isPushSupported()) {
         const registration = await navigator.serviceWorker.ready;
-        if (registration && registration.pushManager) {
-          subscription = await registration.pushManager.getSubscription();
-          if (subscription && subscription.endpoint) {
-            endpoint = subscription.endpoint;
-          }
-        }
-      } catch (e) {
-        console.warn('[Push] Errore lettura pushManager al logout:', e);
+        subscription = await registration.pushManager.getSubscription();
+        endpoint = subscription?.endpoint || endpoint;
       }
+    } catch {
+      failures.push('verifica della sottoscrizione nel browser');
     }
 
-    // 1. Rimuovi la registrazione dal server OrarioLSC
     if (endpoint) {
+      setStoredPushEndpoint(endpoint, 'removing');
       try {
         await unregisterPushSubscriptionOnServer(endpoint, customFetch);
-      } catch (err) {
-        console.warn('[Push] Avviso durante unregister sul server:', err);
-        // Anche in caso di errore server (es. 404 o 401), continuiamo con la disattivazione locale
+      } catch {
+        failures.push('rimozione su OrarioLSC');
       }
     }
 
-    // 2. Annulla la sottoscrizione nel browser
     if (subscription) {
       try {
-        await subscription.unsubscribe();
-      } catch (err) {
-        console.warn('[Push] Avviso durante unsubscribe del browser:', err);
+        if (!await subscription.unsubscribe()) {
+          const registration = await navigator.serviceWorker.ready;
+          const remaining = await registration.pushManager.getSubscription();
+          if (remaining?.endpoint === subscription.endpoint) {
+            failures.push('rimozione nel browser');
+          }
+        }
+      } catch {
+        failures.push('rimozione nel browser');
       }
     }
 
-    // 3. Pulisci stato locale
+    if (failures.length) {
+      throw new Error('Disattivazione incompleta (' + failures.join(', ') + '). Riprova.');
+    }
     setStoredPushEndpoint(null);
     notificationsEnabled.set(false);
 
@@ -527,6 +531,7 @@ export async function unsubscribeFromPush(customFetch) {
       subscribed: false,
       endpoint: null,
       error: null,
+      removalPending: false,
       success: 'Notifiche Web Push disattivate per questo dispositivo.',
     }));
 
@@ -549,6 +554,7 @@ export function handleLogoutPushCleanup() {
   pushSubscriptionStore.update((s) => ({
     ...s,
     subscribed: false,
+    removalPending: false,
     endpoint: null,
     loading: false,
     error: null,
