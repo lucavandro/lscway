@@ -150,10 +150,17 @@ test.describe('Sostituzioni Docenti', () => {
   test('displays Web Push notification section with status badges and iOS help toggle', async ({ page }) => {
     await page.addInitScript(() => {
       window.localStorage.setItem('userEmail', 'rossi@lscortese.com');
+      const endpoint = 'https://example.invalid/test-device';
+      window.localStorage.setItem('lscway_push_endpoint', endpoint);
+      Object.defineProperty(navigator.serviceWorker, 'ready', {
+        value: Promise.resolve({ pushManager: { getSubscription: async () => ({ endpoint }) } }),
+      });
     });
 
+    const checked = page.waitForResponse(response => response.url().includes('/me/push-config'));
     await page.goto('/app/way/tmp/sostituzioni');
 
+    await checked;
     const pushCard = page.locator('.push-card');
     await expect(pushCard).toBeVisible();
 
@@ -180,7 +187,7 @@ test.describe('Sostituzioni Docenti', () => {
     await expect(statusGrid).toContainText('Dispositivo:');
 
     // Subscribe and sync buttons
-    await expect(pushCard.locator('.btn-push-subscribe, .btn-push-unsubscribe')).toBeVisible();
+    await expect(pushCard.locator('.btn-push-subscribe')).toBeVisible();
     await expect(pushCard.locator('.btn-push-sync')).toBeVisible();
 
     // Toggle iOS instructions

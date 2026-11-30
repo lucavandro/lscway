@@ -319,9 +319,14 @@ export async function checkPushStatus(customFetch) {
       }
     }
 
-    const isSubscribedLocally = Boolean(browserSub);
-    const serverSubscribed = Boolean(serverConfig?.subscribed);
-    const isSubscribed = isSubscribedLocally || serverSubscribed;
+    const isSubscribed = Boolean(
+      browserSub &&
+      browserSub.endpoint === getStoredPushEndpoint() &&
+      serverConfig?.configured &&
+      serverConfig.subscribed &&
+      serverConfig.publicKey &&
+      areKeysEqual(browserSub.options?.applicationServerKey, urlBase64ToUint8Array(serverConfig.publicKey))
+    );
 
     pushSubscriptionStore.update((state) => ({
       ...state,
@@ -414,7 +419,8 @@ export async function subscribeToPush(customFetch) {
     }
 
     // 5. Crea una nuova sottoscrizione se non presente
-    if (!subscription) {
+    const created = !subscription;
+    if (created) {
       subscription = await registration.pushManager.subscribe({
         userVisibleOnly: true,
         applicationServerKey: targetKeyArray,
@@ -426,14 +432,14 @@ export async function subscribeToPush(customFetch) {
     try {
       await registerPushSubscriptionOnServer(subJSON, customFetch);
     } catch (serverErr) {
-      // Rollback: se il server rifiuta la registrazione, annulla la sottoscrizione nel browser
-      // per evitare di mostrare falsamente l'attivazione riuscita
-      try {
-        await subscription.unsubscribe();
-      } catch (rollbackErr) {
-        console.warn('[Push] Errore durante rollback unsubscribe:', rollbackErr);
+      if (created) {
+        try {
+          await subscription.unsubscribe();
+        } catch (rollbackErr) {
+          console.warn('[Push] Errore durante rollback unsubscribe:', rollbackErr);
+        }
+        setStoredPushEndpoint(null);
       }
-      setStoredPushEndpoint(null);
       pushSubscriptionStore.update((s) => ({
         ...s,
         loading: false,

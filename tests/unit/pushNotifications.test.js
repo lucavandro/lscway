@@ -245,6 +245,21 @@ describe('Web Push Notifications Module', () => {
   });
 
   describe('Activation & Deactivation Flows', () => {
+    it.each([
+      [true, false, true, false],
+      [false, true, true, false],
+      [true, true, false, false],
+      [true, true, true, true],
+    ])('checks browser=%s server=%s matching endpoint=%s', async (local, server, matching, expected) => {
+      mockPushManager.getSubscription.mockResolvedValue(local ? mockSubscription : null);
+      localStorage.setItem('lscway_push_endpoint', matching ? mockSubscription.endpoint : 'another-device');
+      await checkPushStatus(async () => ({
+        ok: true,
+        json: async () => ({ configured: true, subscribed: server, publicKey: SAMPLE_VAPID_PUBLIC_KEY }),
+      }));
+      expect(get(pushSubscriptionStore).subscribed).toBe(expected);
+    });
+
     it('throws error when browser does not support push', async () => {
       const originalPush = globalThis.PushManager;
       delete globalThis.PushManager;
@@ -312,7 +327,8 @@ describe('Web Push Notifications Module', () => {
       expect(get(notificationsEnabled)).toBe(true);
     });
 
-    it('performs rollback and unregisters browser subscription if backend registration fails', async () => {
+    it.each([true, false])('rolls back only a newly created subscription (existing=%s)', async (existing) => {
+      if (existing) mockPushManager.getSubscription.mockResolvedValue(mockSubscription);
       globalThis.Notification.requestPermission = vi.fn().mockResolvedValue('granted');
 
       const mockFetch = vi.fn()
@@ -337,7 +353,7 @@ describe('Web Push Notifications Module', () => {
       await expect(subscribeToPush(mockFetch)).rejects.toThrow('Database connection error');
 
       // Verify rollback: subscription was unsubscribed to prevent false state
-      expect(mockSubscription.unsubscribe).toHaveBeenCalled();
+      expect(mockSubscription.unsubscribe).toHaveBeenCalledTimes(existing ? 0 : 1);
       expect(get(pushSubscriptionStore).subscribed).toBe(false);
       expect(getStoredPushEndpoint()).toBeNull();
     });
